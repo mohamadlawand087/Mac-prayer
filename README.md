@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="128" alt="PrayerBar icon">
+
 # PrayerBar
 
 A macOS menu bar app that shows the next prayer beside the clock and changes colour as it gets closer.
@@ -26,7 +28,7 @@ Requires macOS 13 or later and the Swift toolchain.
 
 ```sh
 ./build.sh run            # ad hoc signed build in build/PrayerBar.app
-scripts/release.sh 2.0.0  # signed, notarized zip in dist/ (needs a Developer ID and Xcode)
+scripts/release.sh 2.0.1  # signed, notarized zip in dist/ (needs a Developer ID and Xcode)
 ```
 
 Prayer times are calculated with [adhan-swift](https://github.com/batoulapps/adhan-swift).
