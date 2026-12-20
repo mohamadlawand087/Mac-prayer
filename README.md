@@ -29,6 +29,7 @@ Requires macOS 13 or later and the Swift toolchain.
 ```sh
 ./build.sh run            # ad hoc signed build in build/PrayerBar.app
 scripts/release.sh 2.0.1  # signed, notarized zip in dist/ (needs a Developer ID and Xcode)
+scripts/release.sh 2.0.1 --publish  # the same, then the GitHub release and the Homebrew cask
 ```
 
 Prayer times are calculated with [adhan-swift](https://github.com/batoulapps/adhan-swift).
