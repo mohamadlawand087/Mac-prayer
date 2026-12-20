@@ -11,6 +11,7 @@ let package = Package(
         .executableTarget(
             name: "PrayerBar",
             dependencies: [.product(name: "Adhan", package: "adhan-swift")]
-        )
+        ),
+        .testTarget(name: "PrayerBarTests", dependencies: ["PrayerBar"]),
     ]
 )

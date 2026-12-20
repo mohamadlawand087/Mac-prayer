@@ -8,17 +8,34 @@ import UserNotifications
 
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var center: UNUserNotificationCenter { .current() }
+    private static let category = "PRAYER", markAction = "MARK_PRAYED", snoozeAction = "SNOOZE"
+    static let snoozeSeconds: TimeInterval = 600
 
     func start() {
         center.delegate = self
+        registerActions()
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func post(title: String, body: String, sound: Bool) {
+    /// Buttons on prayer alerts. Called again when the language changes.
+    func registerActions() {
+        let mark = UNNotificationAction(identifier: Self.markAction, title: L.t("Mark as prayed"), options: [])
+        let snooze = UNNotificationAction(identifier: Self.snoozeAction, title: L.t("Remind me in 10 minutes"), options: [])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.category, actions: [mark, snooze], intentIdentifiers: [], options: [])
+        ])
+    }
+
+    /// Pass `prayer` to attach the "Mark as prayed" and "Remind me" buttons.
+    func post(title: String, body: String, sound: Bool, prayer: (kind: PrayerKind, dayKey: String)? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         if sound { content.sound = .default }
+        if let prayer {
+            content.categoryIdentifier = Self.category
+            content.userInfo = ["kind": prayer.kind.rawValue, "day": prayer.dayKey]
+        }
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
@@ -27,6 +44,31 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let old = response.notification.request.content
+        switch response.actionIdentifier {
+        case Self.markAction:
+            if let raw = old.userInfo["kind"] as? Int, let kind = PrayerKind(rawValue: raw),
+               let day = old.userInfo["day"] as? String {
+                DispatchQueue.main.async { PrayerLog.shared.mark(kind, day: day) }
+            }
+        case Self.snoozeAction:
+            let again = UNMutableNotificationContent()
+            again.title = old.title
+            again.body = old.body
+            again.sound = .default
+            again.categoryIdentifier = old.categoryIdentifier
+            again.userInfo = old.userInfo
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Self.snoozeSeconds, repeats: false)
+            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: again, trigger: trigger))
+        default:
+            break
+        }
+        completionHandler()
     }
 }
 
@@ -107,7 +149,7 @@ final class CalendarSync {
     func syncIfNeeded(settings: AppSettings, snapshot: Snapshot, report: @escaping (String) -> Void) {
         guard settings.calendarSync else { return }
         let signature = [snapshot.dayKey, "\(snapshot.place)", settings.method, "\(settings.hanafiAsr)",
-                         "\(settings.adjustments)", "\(settings.arabicNames)", "\(settings.jumuah)"].joined(separator: "|")
+                         "\(settings.adjustments)", "\(settings.arabic)", "\(settings.jumuah)"].joined(separator: "|")
         guard signature != lastSignature else { return }
         lastSignature = signature
 
@@ -115,14 +157,14 @@ final class CalendarSync {
             DispatchQueue.main.async {
                 guard let self else { return }
                 guard granted else {
-                    report("Calendar access is off. Allow it in System Settings → Privacy & Security → Calendars.")
+                    report(L.t("Calendar access is off. Allow it in System Settings → Privacy & Security → Calendars."))
                     return
                 }
                 do {
                     let count = try self.write(settings: settings, place: snapshot.place)
-                    report("\(count) events in the \"Prayer Times\" calendar, next \(Self.days) days.")
+                    report(L.t("%@ events in the \"Prayer Times\" calendar, next %@ days.", L.n(count), L.n(Self.days)))
                 } catch {
-                    report("Couldn't update the calendar: \(error.localizedDescription)")
+                    report(L.t("Couldn't update the calendar: %@", error.localizedDescription))
                 }
             }
         }

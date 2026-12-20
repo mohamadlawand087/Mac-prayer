@@ -20,6 +20,9 @@ Allow location and notifications when macOS asks, or choose a city by hand in Se
 - Notifications, optional adhan audio (your own file, separate one for Fajr) and a Jumu'ah reminder
 - Prayer log with streaks, Ramadan suhoor/iftar countdown, Arabic or English prayer names
 - Optional sync to a "Prayer Times" calendar and Focus control through Shortcuts
+- Iqamah times, a countdown to the end of the current prayer, and catch-up notices for alerts missed during sleep
+- Sunnah fasting reminders and a tasbih counter
+- Full Arabic interface, right-to-left with Arabic numerals
 - Global hotkey: Control-Option-P
 
 ## Build from source
@@ -28,6 +31,7 @@ Requires macOS 13 or later and the Swift toolchain.
 
 ```sh
 ./build.sh run            # ad hoc signed build in build/PrayerBar.app
+swift test                # unit tests (needs full Xcode for XCTest)
 scripts/release.sh 2.0.1  # signed, notarized zip in dist/ (needs a Developer ID and Xcode)
 scripts/release.sh 2.0.1 --publish  # the same, then the GitHub release and the Homebrew cask
 ```

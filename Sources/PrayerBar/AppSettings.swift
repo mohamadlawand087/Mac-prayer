@@ -37,7 +37,8 @@ final class AppSettings: ObservableObject {
     @Published var jumuahReminderMinutes: Int { didSet { d.set(jumuahReminderMinutes, forKey: "jumuahReminderMinutes") } }
 
     // Language and format
-    @Published var arabicNames: Bool { didSet { d.set(arabicNames, forKey: "arabicNames") } }
+    /// Whole interface in Arabic (right-to-left, Arabic numerals). Key kept from when it only covered names.
+    @Published var arabic: Bool { didSet { d.set(arabic, forKey: "arabicNames") } }
     /// "system", "12" or "24".
     @Published var timeFormat: String { didSet { d.set(timeFormat, forKey: "timeFormat") } }
 
@@ -56,6 +57,25 @@ final class AppSettings: ObservableObject {
     @Published var calendarSync: Bool { didSet { d.set(calendarSync, forKey: "calendarSync") } }
     @Published var hotkey: Bool { didSet { d.set(hotkey, forKey: "hotkey") } }
     @Published var travelNotify: Bool { didSet { d.set(travelNotify, forKey: "travelNotify") } }
+
+    // Menu bar: "next" counts down to the next adhan, "window" to the end of the current prayer.
+    @Published var menuBarMode: String { didSet { d.set(menuBarMode, forKey: "menuBarMode") } }
+    /// Isha's window ends at Islamic midnight unless this is on.
+    @Published var ishaEndsAtFajr: Bool { didSet { d.set(ishaEndsAtFajr, forKey: "ishaEndsAtFajr") } }
+
+    // Iqamah. Arrays are indexed by PrayerKind.rawValue.
+    @Published var iqamahEnabled: Bool { didSet { d.set(iqamahEnabled, forKey: "iqamahEnabled") } }
+    /// Minutes after the adhan. 0 = none.
+    @Published var iqamahOffsets: [Int] { didSet { d.set(iqamahOffsets, forKey: "iqamahOffsets") } }
+    /// Fixed mosque time as "HH:mm". Empty = use the offset.
+    @Published var iqamahFixed: [String] { didSet { d.set(iqamahFixed, forKey: "iqamahFixed") } }
+    @Published var notifyIqamah: Bool { didSet { d.set(notifyIqamah, forKey: "notifyIqamah") } }
+
+    // Catch-up and fasting
+    @Published var notifyMissed: Bool { didSet { d.set(notifyMissed, forKey: "notifyMissed") } }
+    @Published var fastMonThu: Bool { didSet { d.set(fastMonThu, forKey: "fastMonThu") } }
+    @Published var fastWhiteDays: Bool { didSet { d.set(fastWhiteDays, forKey: "fastWhiteDays") } }
+    @Published var showTasbih: Bool { didSet { d.set(showTasbih, forKey: "showTasbih") } }
 
     // Calculation
     @Published var method: String { didSet { d.set(method, forKey: "method") } }
@@ -92,6 +112,14 @@ final class AppSettings: ObservableObject {
             "calendarSync": false,
             "hotkey": true,
             "travelNotify": true,
+            "menuBarMode": "next",
+            "ishaEndsAtFajr": false,
+            "iqamahEnabled": false,
+            "notifyIqamah": true,
+            "notifyMissed": true,
+            "fastMonThu": false,
+            "fastWhiteDays": false,
+            "showTasbih": true,
             "method": "muslimWorldLeague",
             "hanafiAsr": false,
             "useAutoLocation": true,
@@ -111,7 +139,7 @@ final class AppSettings: ObservableObject {
         fajrAdhanFile = d.string(forKey: "fajrAdhanFile") ?? ""
         jumuah = d.bool(forKey: "jumuah")
         jumuahReminderMinutes = d.integer(forKey: "jumuahReminderMinutes")
-        arabicNames = d.bool(forKey: "arabicNames")
+        arabic = d.bool(forKey: "arabicNames")
         timeFormat = d.string(forKey: "timeFormat") ?? "system"
         showExtras = d.bool(forKey: "showExtras")
         prayerLog = d.bool(forKey: "prayerLog")
@@ -122,6 +150,18 @@ final class AppSettings: ObservableObject {
         calendarSync = d.bool(forKey: "calendarSync")
         hotkey = d.bool(forKey: "hotkey")
         travelNotify = d.bool(forKey: "travelNotify")
+        menuBarMode = d.string(forKey: "menuBarMode") ?? "next"
+        ishaEndsAtFajr = d.bool(forKey: "ishaEndsAtFajr")
+        iqamahEnabled = d.bool(forKey: "iqamahEnabled")
+        let offsets = d.array(forKey: "iqamahOffsets") as? [Int] ?? []
+        iqamahOffsets = offsets.count == PrayerKind.allCases.count ? offsets : [20, 0, 15, 15, 5, 15]
+        let fixed = d.array(forKey: "iqamahFixed") as? [String] ?? []
+        iqamahFixed = fixed.count == PrayerKind.allCases.count ? fixed : Array(repeating: "", count: PrayerKind.allCases.count)
+        notifyIqamah = d.bool(forKey: "notifyIqamah")
+        notifyMissed = d.bool(forKey: "notifyMissed")
+        fastMonThu = d.bool(forKey: "fastMonThu")
+        fastWhiteDays = d.bool(forKey: "fastWhiteDays")
+        showTasbih = d.bool(forKey: "showTasbih")
         method = d.string(forKey: "method") ?? "muslimWorldLeague"
         hanafiAsr = d.bool(forKey: "hanafiAsr")
         let adj = d.array(forKey: "adjustments") as? [Int] ?? []
@@ -165,11 +205,21 @@ final class PrayerLog: ObservableObject {
 
     /// "yyyy-MM-dd" → raw values of the prayers ticked that day.
     @Published var days: [String: [Int]] {
-        didSet { UserDefaults.standard.set(days, forKey: "prayerLogDays") }
+        didSet { AppSettings.store.set(days, forKey: "prayerLogDays") }
+    }
+    /// Tasbih click counter.
+    @Published var tasbih: Int {
+        didSet { AppSettings.store.set(tasbih, forKey: "tasbihCount") }
     }
 
     private init() {
-        days = UserDefaults.standard.dictionary(forKey: "prayerLogDays") as? [String: [Int]] ?? [:]
+        days = AppSettings.store.dictionary(forKey: "prayerLogDays") as? [String: [Int]] ?? [:]
+        tasbih = AppSettings.store.integer(forKey: "tasbihCount")
+    }
+
+    /// Marks a prayer as prayed (used by the notification button). Never un-ticks.
+    func mark(_ kind: PrayerKind, day: String) {
+        if !isDone(kind, day: day) { toggle(kind, day: day) }
     }
 
     func isDone(_ kind: PrayerKind, day: String) -> Bool {

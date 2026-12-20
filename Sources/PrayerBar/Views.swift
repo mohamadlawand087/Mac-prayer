@@ -19,7 +19,9 @@ struct RootView: View {
                 TimesView(model: model, settings: settings, location: location, log: log)
             }
         }
-        .frame(width: 310)
+        .frame(width: 330)
+        .environment(\.layoutDirection, settings.arabic ? .rightToLeft : .leftToRight)
+        .environment(\.locale, settings.arabic ? Locale(identifier: "ar") : Locale.current)
     }
 }
 
@@ -37,14 +39,16 @@ struct TimesView: View {
                 header(snap)
                 Divider()
                 if let ramadan = snap.ramadan { ramadanBanner(ramadan, snap) }
+                if let window = snap.window { windowBanner(window, snap) }
                 VStack(spacing: 2) {
                     ForEach(snap.today) { row($0, snap) }
                     if !snap.today.contains(snap.next) {
                         // After Isha: tomorrow's Fajr is next.
-                        row(snap.next, snap, suffix: settings.arabicNames ? " (غداً)" : " (tomorrow)", tickable: false)
+                        row(snap.next, snap, suffix: " " + L.t("(tomorrow)"), tickable: false)
                     }
                 }
                 .padding(8)
+                if snap.fastingToday != nil || snap.fastingTomorrow != nil { fasting(snap) }
                 if settings.showExtras {
                     Divider()
                     extras(snap)
@@ -52,11 +56,15 @@ struct TimesView: View {
             } else {
                 noLocation
             }
+            if settings.showTasbih {
+                Divider()
+                tasbih
+            }
             Divider()
             HStack {
-                Button("Settings…") { model.showingSettings = true }
+                Button(L.t("Settings…")) { model.showingSettings = true }
                 Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
+                Button(L.t("Quit")) { NSApp.terminate(nil) }
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, 14)
@@ -76,35 +84,56 @@ struct TimesView: View {
             if settings.prayerLog {
                 let streak = log.streak(today: snap.dayStart, timeZone: snap.place.timeZone)
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(streak)").font(.headline).monospacedDigit()
-                    Text(streak == 1 ? "day streak" : "days streak")
+                    Text(L.n(streak)).font(.headline).monospacedDigit()
+                    Text(L.t(streak == 1 ? "day streak" : "days streak"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                .help("Days in a row with all five prayers ticked")
+                .help(L.t("Days in a row with all five prayers ticked"))
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
 
+    private func banner<Content: View>(_ colour: Color, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack { content() }
+            .font(.subheadline)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 6).fill(colour.opacity(0.18)))
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+    }
+
     private func ramadanBanner(_ info: RamadanInfo, _ snap: Snapshot) -> some View {
-        HStack {
+        banner(.orange) {
             Image(systemName: info.isIftar ? "sunset.fill" : "moon.stars.fill")
-            Text(info.isIftar ? "Iftar in" : "Suhoor ends in")
+            Text(L.t(info.isIftar ? "Iftar in" : "Suhoor ends in"))
             Text(Format.countdown(minutes: info.minutesLeft)).fontWeight(.semibold).monospacedDigit()
             Spacer()
             Text(Format.time(info.date, in: snap.place.timeZone)).monospacedDigit()
         }
-        .font(.subheadline)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.18)))
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
+    }
+
+    /// How long is left to pray the current prayer.
+    private func windowBanner(_ window: PrayerWindow, _ snap: Snapshot) -> some View {
+        let done = settings.prayerLog && log.isDone(window.entry.kind, day: window.dayKey)
+        return banner(done ? .green : .blue) {
+            Image(systemName: done ? "checkmark.circle.fill" : "hourglass")
+            if done {
+                Text(L.t("%@ prayed", Names.name(window.entry, settings)))
+            } else {
+                Text(L.t("%@ time ends in", Names.name(window.entry, settings)))
+                Text(Format.countdown(minutes: window.minutesLeft)).fontWeight(.semibold).monospacedDigit()
+            }
+            Spacer()
+            Text(Format.time(window.end, in: snap.place.timeZone)).monospacedDigit()
+        }
     }
 
     private func row(_ entry: PrayerEntry, _ snap: Snapshot, suffix: String = "", tickable: Bool = true) -> some View {
+        let tz = snap.place.timeZone
         let isNext = entry == snap.next
         let isCurrent = entry == snap.current
         let passed = !isNext && entry.date <= Date()
@@ -120,7 +149,7 @@ struct TimesView: View {
                             .foregroundStyle(done ? AnyShapeStyle(Color.green) : AnyShapeStyle(.secondary))
                     }
                     .buttonStyle(.plain)
-                    .help(done ? "Marked as prayed" : "Mark as prayed")
+                    .help(L.t(done ? "Marked as prayed" : "Mark as prayed"))
                 } else {
                     Image(systemName: "circle").hidden()
                 }
@@ -128,16 +157,24 @@ struct TimesView: View {
             Text(Names.name(entry, settings) + suffix)
                 .fontWeight(isNext || isCurrent ? .semibold : .regular)
             if isNext {
-                Text("in \(Format.countdown(minutes: snap.minutesLeft))")
+                Text(L.t("in %@", Format.countdown(minutes: snap.minutesLeft)))
                     .font(.caption)
                     .opacity(0.85)
             } else if isCurrent {
-                Text("now").font(.caption).foregroundStyle(.red)
+                Text(L.t("now")).font(.caption).foregroundStyle(.red)
             }
             Spacer()
-            Text(Format.time(entry.date, in: snap.place.timeZone))
-                .monospacedDigit()
-                .fontWeight(isNext ? .semibold : .regular)
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(Format.time(entry.date, in: tz))
+                    .monospacedDigit()
+                    .fontWeight(isNext ? .semibold : .regular)
+                if let iqamah = entry.iqamah {
+                    Text(L.t("Iqamah %@", Format.time(iqamah, in: tz)))
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .opacity(0.8)
+                }
+            }
         }
         .foregroundStyle(isNext ? AnyShapeStyle(.white)
                          : AnyShapeStyle(passed && !isCurrent ? .secondary : .primary))
@@ -149,13 +186,28 @@ struct TimesView: View {
         )
     }
 
+    private func fasting(_ snap: Snapshot) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let today = snap.fastingToday {
+                Label(L.t("Fasting today: %@", L.t(today)), systemImage: "leaf.fill")
+            }
+            if let tomorrow = snap.fastingTomorrow {
+                Label(L.t("Fasting tomorrow: %@", L.t(tomorrow)), systemImage: "leaf")
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
     private func extras(_ snap: Snapshot) -> some View {
         let tz = snap.place.timeZone
         return VStack(spacing: 4) {
-            extraRow("Ishraq", Format.time(snap.extras.ishraq, in: tz))
-            if let midnight = snap.extras.midnight { extraRow("Midnight", Format.time(midnight, in: tz)) }
-            if let lastThird = snap.extras.lastThird { extraRow("Last third of the night", Format.time(lastThird, in: tz)) }
-            extraRow("Qibla", "\(Format.compass(snap.extras.qibla)) from north")
+            extraRow(L.t("Ishraq"), Format.time(snap.extras.ishraq, in: tz))
+            if let midnight = snap.extras.midnight { extraRow(L.t("Midnight"), Format.time(midnight, in: tz)) }
+            if let lastThird = snap.extras.lastThird { extraRow(L.t("Last third of the night"), Format.time(lastThird, in: tz)) }
+            extraRow(L.t("Qibla"), L.t("%@ from north", Format.compass(snap.extras.qibla)))
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
@@ -171,12 +223,41 @@ struct TimesView: View {
         }
     }
 
+    private var tasbih: some View {
+        HStack(spacing: 10) {
+            Text(L.t("Tasbih")).font(.subheadline)
+            // Position within the current set of 33.
+            Text(L.t("%@ of 33", L.n(log.tasbih % 33)))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            Spacer()
+            Button {
+                log.tasbih = 0
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+            }
+            .buttonStyle(.borderless)
+            .help(L.t("Reset the counter"))
+            .disabled(log.tasbih == 0)
+            Button {
+                log.tasbih += 1
+            } label: {
+                Text(L.n(log.tasbih)).monospacedDigit().frame(minWidth: 54)
+            }
+            .buttonStyle(.borderedProminent)
+            .help(L.t("Click to count"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
     private var noLocation: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Location needed").font(.headline)
+            Text(L.t("Location needed")).font(.headline)
             Text(location.denied && settings.useAutoLocation
-                 ? "Location access is off for PrayerBar. Turn it on in System Settings → Privacy & Security → Location Services, or choose a city in Settings."
-                 : "Waiting for your location. You can also choose a city in Settings.")
+                 ? L.t("Location access is off for PrayerBar. Turn it on in System Settings → Privacy & Security → Location Services, or choose a city in Settings.")
+                 : L.t("Waiting for your location. You can also choose a city in Settings."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -198,14 +279,14 @@ struct SettingsView: View {
                 Button {
                     model.showingSettings = false
                 } label: {
-                    Label("Back", systemImage: "chevron.left")
+                    Label(L.t("Back"), systemImage: "chevron.backward")
                 }
                 .buttonStyle(.borderless)
                 Spacer()
-                Text("Settings").font(.headline)
+                Text(L.t("Settings")).font(.headline)
                 Spacer()
                 // Balances the Back button so the title stays centred.
-                Label("Back", systemImage: "chevron.left").hidden()
+                Label(L.t("Back"), systemImage: "chevron.backward").hidden()
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -216,7 +297,9 @@ struct SettingsView: View {
                     menuBarSection
                     colourSection
                     alertsSection
+                    iqamahSection
                     fridaySection
+                    fastingSection
                     languageSection
                     locationSection
                     calculationSection
@@ -233,69 +316,111 @@ struct SettingsView: View {
 
     private var menuBarSection: some View {
         section("Menu bar") {
-            Picker("Show", selection: $settings.showCountdown) {
-                Text("Countdown").tag(true)
-                Text("Time").tag(false)
+            Picker(L.t("Count down to"), selection: $settings.menuBarMode) {
+                Text(L.t("Next prayer")).tag("next")
+                Text(L.t("End of current prayer")).tag("window")
+            }
+            if settings.menuBarMode == "window" {
+                caption(L.t("Shows how long is left to pray the current prayer. Once you tick it as prayed, it goes back to the next prayer."))
+                Picker(L.t("Isha ends at"), selection: $settings.ishaEndsAtFajr) {
+                    Text(L.t("Midnight")).tag(false)
+                    Text(L.t("Fajr")).tag(true)
+                }
+            }
+            Picker(L.t("Show"), selection: $settings.showCountdown) {
+                Text(L.t("Countdown")).tag(true)
+                Text(L.t("Time")).tag(false)
             }
             .pickerStyle(.segmented)
-            Toggle("Compact (hide prayer name)", isOn: $settings.compact)
-            Toggle("Pulse in the last \(settings.pulseMinutes) min", isOn: $settings.pulse)
+            Toggle(L.t("Compact (hide prayer name)"), isOn: $settings.compact)
+            Toggle(L.t("Pulse in the last minutes"), isOn: $settings.pulse)
             if settings.pulse {
-                Stepper("Pulse from \(settings.pulseMinutes) min before", value: $settings.pulseMinutes, in: 1...30)
+                Stepper(L.t("Pulse from %@ min before", L.n(settings.pulseMinutes)), value: $settings.pulseMinutes, in: 1...30)
             }
-            Stepper(settings.nowMinutes == 0 ? "\"It's time\" state: off" : "Show \"now\" for \(settings.nowMinutes) min",
+            Stepper(settings.nowMinutes == 0 ? L.t("\"It's time\" state: off") : L.t("Show \"now\" for %@ min", L.n(settings.nowMinutes)),
                     value: $settings.nowMinutes, in: 0...30)
         }
     }
 
     private var colourSection: some View {
-        section("Colour, minutes before prayer") {
-            Stepper("Green from \(settings.greenMinutes) min",
+        section("Colour, minutes before") {
+            Stepper(L.t("Green from %@ min", L.n(settings.greenMinutes)),
                     value: $settings.greenMinutes, in: settings.amberMinutes...240, step: 5)
-            Stepper("Amber at \(settings.amberMinutes) min",
+            Stepper(L.t("Amber at %@ min", L.n(settings.amberMinutes)),
                     value: $settings.amberMinutes, in: settings.redMinutes...settings.greenMinutes, step: 5)
-            Stepper("Red at \(settings.redMinutes) min",
+            Stepper(L.t("Red at %@ min", L.n(settings.redMinutes)),
                     value: $settings.redMinutes, in: 0...settings.amberMinutes, step: 5)
         }
     }
 
     private var alertsSection: some View {
         section("Notifications and adhan") {
-            Toggle("Notify at prayer time", isOn: $settings.notifyAtTime)
-            Stepper(settings.preReminderMinutes == 0 ? "Reminder before: off" : "Reminder \(settings.preReminderMinutes) min before",
+            Toggle(L.t("Notify at prayer time"), isOn: $settings.notifyAtTime)
+            Toggle(L.t("Tell me about alerts missed while asleep"), isOn: $settings.notifyMissed)
+                .disabled(!settings.notifyAtTime)
+            Stepper(settings.preReminderMinutes == 0 ? L.t("Reminder before: off") : L.t("Reminder %@ min before", L.n(settings.preReminderMinutes)),
                     value: $settings.preReminderMinutes, in: 0...60, step: 5)
-            Toggle("Play adhan audio at prayer time", isOn: $settings.adhanAudio)
+            Toggle(L.t("Play adhan audio at prayer time"), isOn: $settings.adhanAudio)
             if settings.adhanAudio {
-                filePicker("Adhan", path: $settings.adhanFile, emptyLabel: "No file chosen")
-                filePicker("Fajr adhan", path: $settings.fajrAdhanFile, emptyLabel: "Same as above")
-                caption("No recording is bundled, so choose your own audio file. Click the menu bar item to stop playback.")
+                filePicker(L.t("Adhan"), path: $settings.adhanFile, emptyLabel: L.t("No file chosen"))
+                filePicker(L.t("Fajr adhan"), path: $settings.fajrAdhanFile, emptyLabel: L.t("Same as above"))
+                caption(L.t("No recording is bundled, so choose your own audio file. Click the menu bar item to stop playback."))
             }
-            Button("Send a test alert") { model.sendTest?() }
+            Button(L.t("Send a test alert")) { model.sendTest?() }
+        }
+    }
+
+    private var iqamahSection: some View {
+        section("Iqamah") {
+            Toggle(L.t("Show iqamah times"), isOn: $settings.iqamahEnabled)
+            if settings.iqamahEnabled {
+                caption(L.t("Minutes after the adhan, or a fixed mosque time as HH:mm (24-hour). After the adhan the menu bar counts down to the iqamah."))
+                ForEach(PrayerKind.allCases.filter(\.isPrayer), id: \.rawValue) { kind in
+                    let offset = settings.iqamahOffsets[kind.rawValue]
+                    HStack {
+                        Stepper("\(kind.name(arabic: settings.arabic)): " + (offset == 0 ? L.t("off") : "+\(L.n(offset))"),
+                                value: $settings.iqamahOffsets[kind.rawValue], in: 0...90, step: 5)
+                        TextField(L.t("or HH:mm"), text: $settings.iqamahFixed[kind.rawValue])
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 82)
+                            .environment(\.layoutDirection, .leftToRight)
+                    }
+                }
+                Toggle(L.t("Notify at iqamah"), isOn: $settings.notifyIqamah)
+            }
         }
     }
 
     private var fridaySection: some View {
         section("Friday") {
-            Toggle("Show Dhuhr as Jumu'ah on Fridays", isOn: $settings.jumuah)
+            Toggle(L.t("Show Dhuhr as Jumu'ah on Fridays"), isOn: $settings.jumuah)
             if settings.jumuah {
-                Stepper(settings.jumuahReminderMinutes == 0 ? "Extra Jumu'ah reminder: off"
-                        : "Jumu'ah reminder \(settings.jumuahReminderMinutes) min before",
+                Stepper(settings.jumuahReminderMinutes == 0 ? L.t("Extra Jumu'ah reminder: off")
+                        : L.t("Jumu'ah reminder %@ min before", L.n(settings.jumuahReminderMinutes)),
                         value: $settings.jumuahReminderMinutes, in: 0...180, step: 15)
             }
         }
     }
 
+    private var fastingSection: some View {
+        section("Fasting reminders") {
+            Toggle(L.t("Mondays and Thursdays"), isOn: $settings.fastMonThu)
+            Toggle(L.t("White days (13th, 14th, 15th of the Hijri month)"), isOn: $settings.fastWhiteDays)
+            caption(L.t("Reminds you the evening before, 20 minutes after Maghrib. Skips Ramadan, the Eids and the days of Tashreeq. Hijri dates follow the Umm al-Qura calendar and can differ from a local moon sighting by a day."))
+        }
+    }
+
     private var languageSection: some View {
         section("Language and format") {
-            Picker("Prayer names", selection: $settings.arabicNames) {
+            Picker(L.t("Language"), selection: $settings.arabic) {
                 Text("English").tag(false)
                 Text("العربية").tag(true)
             }
             .pickerStyle(.segmented)
-            Picker("Clock", selection: $settings.timeFormat) {
-                Text("System").tag("system")
-                Text("12-hour").tag("12")
-                Text("24-hour").tag("24")
+            Picker(L.t("Clock"), selection: $settings.timeFormat) {
+                Text(L.t("System")).tag("system")
+                Text(L.t("12-hour")).tag("12")
+                Text(L.t("24-hour")).tag("24")
             }
             .pickerStyle(.segmented)
         }
@@ -303,38 +428,38 @@ struct SettingsView: View {
 
     private var locationSection: some View {
         section("Location") {
-            Toggle("Use my current location", isOn: $settings.useAutoLocation)
+            Toggle(L.t("Use my current location"), isOn: $settings.useAutoLocation)
             if settings.useAutoLocation {
                 caption(location.denied
-                        ? "Location access is off. Allow it in System Settings → Privacy & Security → Location Services."
-                        : settings.autoPlace.map { "Using \($0.name)" } ?? "Waiting for location…")
-                Toggle("Tell me when I arrive in a new city", isOn: $settings.travelNotify)
+                        ? L.t("Location access is off. Allow it in System Settings → Privacy & Security → Location Services.")
+                        : settings.autoPlace.map { L.t("Using %@", $0.name) } ?? L.t("Waiting for location…"))
+                Toggle(L.t("Tell me when I arrive in a new city"), isOn: $settings.travelNotify)
             } else {
                 HStack {
-                    TextField("City, e.g. Manchester", text: $model.cityQuery)
+                    TextField(L.t("City, e.g. Manchester"), text: $model.cityQuery)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(findCity)
-                    Button(model.searching ? "…" : "Find", action: findCity)
+                    Button(model.searching ? "…" : L.t("Find"), action: findCity)
                         .disabled(model.searching || model.cityQuery.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                caption(model.cityError ?? settings.manualPlace.map { "Using \($0.name)" } ?? "No city chosen yet.")
+                caption(model.cityError ?? settings.manualPlace.map { L.t("Using %@", $0.name) } ?? L.t("No city chosen yet."))
             }
         }
     }
 
     private var calculationSection: some View {
         section("Calculation") {
-            Picker("Method", selection: $settings.method) {
-                ForEach(calculationMethods, id: \.id) { Text($0.label).tag($0.id) }
+            Picker(L.t("Method"), selection: $settings.method) {
+                ForEach(calculationMethods, id: \.id) { Text(L.t($0.label)).tag($0.id) }
             }
-            Picker("Asr", selection: $settings.hanafiAsr) {
-                Text("Standard (Shafi, Maliki, Hanbali)").tag(false)
-                Text("Hanafi").tag(true)
+            Picker(L.t("Asr"), selection: $settings.hanafiAsr) {
+                Text(L.t("Standard (Shafi, Maliki, Hanbali)")).tag(false)
+                Text(L.t("Hanafi")).tag(true)
             }
-            caption("Adjust to match your mosque, in minutes:")
+            caption(L.t("Adjust to match your mosque, in minutes:"))
             ForEach(PrayerKind.allCases, id: \.rawValue) { kind in
                 let value = settings.adjustments[kind.rawValue]
-                Stepper("\(kind.name(arabic: false)): \(value > 0 ? "+" : "")\(value)",
+                Stepper("\(kind.name(arabic: settings.arabic)): \(value > 0 ? "+" : "")\(L.n(value))",
                         value: $settings.adjustments[kind.rawValue], in: -60...60)
             }
         }
@@ -342,39 +467,40 @@ struct SettingsView: View {
 
     private var dropdownSection: some View {
         section("Dropdown") {
-            Toggle("Ishraq, midnight, last third and Qibla", isOn: $settings.showExtras)
-            Toggle("Prayer log (tick off prayers, streak)", isOn: $settings.prayerLog)
-            Picker("Ramadan countdown", selection: $settings.ramadanMode) {
-                Text("In Ramadan").tag("auto")
-                Text("Always").tag("always")
-                Text("Off").tag("off")
+            Toggle(L.t("Ishraq, midnight, last third and Qibla"), isOn: $settings.showExtras)
+            Toggle(L.t("Prayer log (tick off prayers, streak)"), isOn: $settings.prayerLog)
+            Toggle(L.t("Tasbih counter"), isOn: $settings.showTasbih)
+            Picker(L.t("Ramadan countdown"), selection: $settings.ramadanMode) {
+                Text(L.t("In Ramadan")).tag("auto")
+                Text(L.t("Always")).tag("always")
+                Text(L.t("Off")).tag("off")
             }
         }
     }
 
     private var focusSection: some View {
         section("Focus during prayer") {
-            caption("macOS doesn't let apps switch Focus directly. Create two shortcuts in the Shortcuts app that turn a Focus on and off, then enter their names here.")
-            TextField("Shortcut to run at prayer time", text: $settings.focusShortcutOn)
+            caption(L.t("macOS doesn't let apps switch Focus directly. Create two shortcuts in the Shortcuts app that turn a Focus on and off, then enter their names here."))
+            TextField(L.t("Shortcut to run at prayer time"), text: $settings.focusShortcutOn)
                 .textFieldStyle(.roundedBorder)
-            TextField("Shortcut to run afterwards", text: $settings.focusShortcutOff)
+            TextField(L.t("Shortcut to run afterwards"), text: $settings.focusShortcutOff)
                 .textFieldStyle(.roundedBorder)
-            Stepper("Afterwards = \(settings.focusMinutes) min later", value: $settings.focusMinutes, in: 5...60, step: 5)
+            Stepper(L.t("Afterwards = %@ min later", L.n(settings.focusMinutes)), value: $settings.focusMinutes, in: 5...60, step: 5)
         }
     }
 
     private var calendarSection: some View {
         section("Calendar") {
-            Toggle("Add prayer times to Calendar", isOn: $settings.calendarSync)
+            Toggle(L.t("Add prayer times to Calendar"), isOn: $settings.calendarSync)
             caption(model.calendarStatus
-                    ?? "Keeps the next 7 days in a separate \"Prayer Times\" calendar. Turning this off leaves that calendar in place; delete it in Calendar to remove the events.")
+                    ?? L.t("Keeps the next 7 days in a separate \"Prayer Times\" calendar. Turning this off leaves that calendar in place; delete it in Calendar to remove the events."))
         }
     }
 
     private var generalSection: some View {
         section("General") {
-            Toggle("Open with ⌃⌥P from anywhere", isOn: $settings.hotkey)
-            Toggle("Launch at login", isOn: $model.launchAtLogin)
+            Toggle(L.t("Open with ⌃⌥P from anywhere"), isOn: $settings.hotkey)
+            Toggle(L.t("Launch at login"), isOn: $model.launchAtLogin)
                 .onChange(of: model.launchAtLogin, perform: setLaunchAtLogin)
             if let err = model.loginError { caption(err) }
         }
@@ -384,7 +510,7 @@ struct SettingsView: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
+            Text(L.t(title).uppercased())
                 .font(.caption)
                 .fontWeight(.semibold)
                 .foregroundStyle(.secondary)
@@ -409,9 +535,9 @@ struct SettingsView: View {
                 .truncationMode(.middle)
             Spacer()
             if !path.wrappedValue.isEmpty {
-                Button("Clear") { path.wrappedValue = "" }
+                Button(L.t("Clear")) { path.wrappedValue = "" }
             }
-            Button("Choose…") {
+            Button(L.t("Choose…")) {
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = [.audio]
                 panel.allowsMultipleSelection = false
@@ -432,7 +558,7 @@ struct SettingsView: View {
                 settings.manualPlace = place
                 model.cityQuery = ""
             } else {
-                model.cityError = "Couldn't find \"\(query)\". Check the spelling and your internet connection."
+                model.cityError = L.t("Couldn't find \"%@\". Check the spelling and your internet connection.", query)
             }
         }
     }
@@ -443,7 +569,7 @@ struct SettingsView: View {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             model.loginError = nil
         } catch {
-            model.loginError = "Couldn't change the login item: \(error.localizedDescription)"
+            model.loginError = L.t("Couldn't change the login item: %@", error.localizedDescription)
             model.launchAtLogin = SMAppService.mainApp.status == .enabled
         }
     }

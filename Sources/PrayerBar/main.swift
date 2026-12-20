@@ -15,7 +15,13 @@ if let i = args.firstIndex(of: "--print"), args.count >= i + 4,
     func row(_ label: String, _ date: Date?) {
         print(label.padding(toLength: 11, withPad: " ", startingAt: 0), date.map { Format.time($0, in: place.timeZone) } ?? "-")
     }
-    for entry in snap.today { row(Names.name(entry, settings), entry.date) }
+    settings.iqamahEnabled = true
+    for entry in snap.today {
+        row(Names.name(entry, settings), entry.date)
+        if let iqamah = entry.iqamah { row("  iqamah", iqamah) }
+    }
+    if let w = snap.window { print("Window     ", Names.name(w.entry, settings), "ends in", Format.countdown(minutes: w.minutesLeft)) }
+    print("Menu bar   ", MenuBar.display(snap, now: now, settings: settings, log: .shared).text)
     row("Ishraq", snap.extras.ishraq)
     row("Midnight", snap.extras.midnight)
     row("Last third", snap.extras.lastThird)
